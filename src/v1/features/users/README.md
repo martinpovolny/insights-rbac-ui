@@ -19,6 +19,8 @@ Fetching uses `useUsersQuery` from `src/shared/data/queries/users.ts`. Mutations
 - `useToggleManageSupportCasesMutation` — toggle `portal_manage_cases` permission (shared)
 - `useAccountUserDetailQuery` — fetch per-user portal permissions from IT Account API (shared)
 
+On-prem User Access includes active users and service accounts by default. Select one Type to restrict the list, or clear the Type filter to see both.
+
 ## Constraints
 
 - v1 API types are broken — use `(api.method as any)`. See [API Client Patterns](../../docs/APIClientPatterns.mdx).

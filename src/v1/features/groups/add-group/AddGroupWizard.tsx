@@ -1,3 +1,4 @@
+import { useAppServices } from '../../../../shared/contexts/ServiceContext';
 import React, { useMemo, useState } from 'react';
 
 import FormRenderer from '@data-driven-forms/react-form-renderer/form-renderer';
@@ -44,7 +45,9 @@ export const AddGroupWizard: React.FC<AddGroupWizardProps> = () => {
   const addServiceAccountsMutation = useAddServiceAccountsToGroupMutation();
 
   // Feature flags for wizard configuration
-  const enableServiceAccounts = useServiceAccountsFlag();
+  const supportsServiceAccounts = useServiceAccountsFlag();
+  const { onPremServiceAccounts } = useAppServices();
+  const enableServiceAccounts = supportsServiceAccounts && !onPremServiceAccounts;
 
   const enableWorkspaces = useWorkspacesFlag('m5'); // Master flag
 

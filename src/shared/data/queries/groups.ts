@@ -68,6 +68,7 @@ export interface Group extends Omit<GroupOut, 'principalCount'> {
  */
 export interface Member {
   username: string;
+  type?: 'service-account';
   first_name?: string;
   last_name?: string;
   email?: string;
@@ -91,6 +92,7 @@ export interface UseGroupMembersQueryParams {
   offset?: number;
   orderBy?: string;
   username?: string; // Filter by username
+  principalType?: 'user' | 'all';
 }
 
 /**
@@ -215,6 +217,7 @@ export interface UseGroupsQueryParams {
   platformDefault?: boolean;
   adminDefault?: boolean;
   username?: string; // Filter groups by user membership (principalUsername)
+  serviceAccount?: string; // Exact Mini service-account username
   excludeUsername?: string; // Filter groups where principal is NOT a member
 }
 
@@ -241,6 +244,7 @@ export function useGroupsQuery(params: UseGroupsQueryParams = {}, options?: Quer
           adminDefault: params.adminDefault,
           username: params.username,
           excludeUsername: params.excludeUsername,
+          options: params.serviceAccount ? { params: { service_account: params.serviceAccount } } : undefined,
         });
         return normalizeGroupList(response.data as GroupsListResponse);
       },
@@ -337,12 +341,12 @@ export function useGroupMembersQuery(
 ): UseQueryResult<MembersQueryResult> {
   const { axios } = useAppServices();
   const groupsApi = createGroupsApi(axios);
-  const { limit = 20, offset = 0, orderBy, username } = params;
+  const { limit = 20, offset = 0, orderBy, username, principalType = 'user' } = params;
 
   return useQuery(
     {
       // Include params in query key for proper cache invalidation
-      queryKey: [...groupsKeys.members(groupId), { limit, offset, orderBy, username }],
+      queryKey: [...groupsKeys.members(groupId), { limit, offset, orderBy, username, principalType }],
       queryFn: async (): Promise<MembersQueryResult> => {
         const response = await groupsApi.getPrincipalsFromGroup({
           uuid: groupId,
@@ -350,7 +354,7 @@ export function useGroupMembersQuery(
           limit,
           offset,
           orderBy: orderBy as GetPrincipalsFromGroupParams['orderBy'],
-          principalType: 'user',
+          principalType,
         });
 
         // Unwrap axios response - response.data contains the API response body
@@ -359,6 +363,7 @@ export function useGroupMembersQuery(
         // Transform API response to clean typed structure
         const members: Member[] = (data?.data ?? []).map((principal) => ({
           username: principal.username,
+          type: 'type' in principal && principal.type === 'service-account' ? 'service-account' : undefined,
           first_name: 'first_name' in principal ? (principal.first_name as string | undefined) : undefined,
           last_name: 'last_name' in principal ? (principal.last_name as string | undefined) : undefined,
           email: 'email' in principal ? (principal.email as string | undefined) : undefined,
@@ -527,7 +532,7 @@ export function useGroupServiceAccountsQuery(
   params: UseGroupServiceAccountsQueryParams = {},
   options?: { enabled?: boolean },
 ): UseQueryResult<ServiceAccountsListResponse> {
-  const { axios } = useAppServices();
+  const { axios, onPremServiceAccounts } = useAppServices();
   const groupsApi = createGroupsApi(axios);
   const { limit = 20, offset = 0, clientId, name, description } = params;
 
@@ -537,12 +542,12 @@ export function useGroupServiceAccountsQuery(
     queryFn: async (): Promise<ServiceAccountsListResponse> => {
       const response = await groupsApi.getPrincipalsFromGroup({
         uuid: groupId,
-        principalUsername: clientId, // For service accounts, filter by clientId
+        principalUsername: onPremServiceAccounts ? name : clientId,
         limit,
         offset,
         principalType: 'service-account',
         serviceAccountDescription: description,
-        serviceAccountName: name,
+        serviceAccountName: onPremServiceAccounts ? undefined : name,
       });
 
       // Unwrap axios response - response.data contains the API response body
@@ -552,7 +557,7 @@ export function useGroupServiceAccountsQuery(
       const responseData = data as { data?: RawServiceAccountFromApi[]; meta?: { count?: number } };
       const serviceAccounts: ServiceAccount[] = (responseData?.data ?? []).map((principal) => ({
         uuid: principal.clientId || principal.username,
-        clientId: principal.clientId || principal.username,
+        clientId: principal.clientId || (onPremServiceAccounts ? '' : principal.username),
         name: principal.name || principal.username,
         owner: principal.owner,
         description: principal.description,
@@ -905,13 +910,21 @@ interface AddServiceAccountsToGroupParams {
  * Uses injected services from ServiceContext - works in both browser and CLI.
  */
 export function useAddServiceAccountsToGroupMutation(options?: MutationOptions) {
-  const { axios, notify } = useAppServices();
+  const { axios, notify, onPremServiceAccounts } = useAppServices();
   const groupsApi = createGroupsApi(axios);
   const queryClient = useMutationQueryClient(options?.queryClient);
   const intl = useIntl();
 
   return useMutation({
     mutationFn: async ({ groupId, serviceAccounts }: AddServiceAccountsToGroupParams) => {
+      if (onPremServiceAccounts) {
+        const response = await axios.post(
+          `/api/rbac/v1/groups/${encodeURIComponent(groupId)}/principals/`,
+          { usernames: serviceAccounts },
+          { params: { principal_type: 'service-account' } },
+        );
+        return response.data;
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- GroupPrincipalInPrincipalsInner requires username but service accounts only have clientId
       const response = await (groupsApi.addPrincipalToGroup as any)({
         uuid: groupId,
@@ -959,13 +972,20 @@ interface RemoveServiceAccountsFromGroupParams {
  * Uses injected services from ServiceContext - works in both browser and CLI.
  */
 export function useRemoveServiceAccountsFromGroupMutation(options?: MutationOptions) {
-  const { axios, notify } = useAppServices();
+  const { axios, notify, onPremServiceAccounts } = useAppServices();
   const groupsApi = createGroupsApi(axios);
   const queryClient = useMutationQueryClient(options?.queryClient);
   const intl = useIntl();
 
   return useMutation({
     mutationFn: async ({ groupId, serviceAccounts }: RemoveServiceAccountsFromGroupParams) => {
+      if (onPremServiceAccounts) {
+        await axios.delete(`/api/rbac/v1/groups/${encodeURIComponent(groupId)}/principals/`, {
+          params: { principal_type: 'service-account' },
+          data: { usernames: serviceAccounts },
+        });
+        return;
+      }
       await groupsApi.deletePrincipalFromGroup({
         uuid: groupId,
         serviceAccounts: serviceAccounts.join(','),
